@@ -15,13 +15,14 @@ Depuis fin décembre 2026, Apple bloque la connexion de SideStore de deux façon
 | SideSign, correctif du [PR 13](https://github.com/SideStore/SideSign/pull/13) (fermé sans être fusionné) | [`8f21547`](https://github.com/SideStore/SideSign/commit/8f2154754f7b8f3d86ece34a1afb14be4ca63c62) |
 | Faux Mac présenté à Apple | le même que [iloader](https://github.com/nab138/iloader) 2.4.8, à l'enregistrement comme à la connexion |
 | Identité refusée (`-29004`) | remplacée automatiquement, jusqu'à 20 essais par connexion |
+| Réglages anisette | On-Device Anisette coupé (origine probable de `-45063`), serveur jkcoxson et identité neuve, posés au premier lancement si aucun compte n'est connecté |
 
 Les commits et les modifications sont dans [`build-sidestore.yml`](.github/workflows/build-sidestore.yml).
 
 ## Refaire un build
 
-1. Onglet **Actions** → **SideStore + SideSign PR 13 v2** → **Run workflow**.
-2. Une fois le build terminé, télécharger l'artifact **SideStore-pr13-v2** en bas de la page du run.
+1. Onglet **Actions** → **SideStore + SideSign PR 13 v3** → **Run workflow**.
+2. Une fois le build terminé, télécharger l'artifact **SideStore-pr13-v3** en bas de la page du run.
 
 Si le run s'arrête au bout de 15 minutes avec « not acquired by Runner », GitHub n'a pas attribué de machine : relancer.
 

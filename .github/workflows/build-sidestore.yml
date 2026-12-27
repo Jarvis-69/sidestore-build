@@ -1,13 +1,14 @@
 # SideStore (develop) + correctif de connexion Apple du PR SideStore/SideSign#13 (-20970)
 # + profil d'iloader 2.4.8 partout et changement automatique des identités anisette
-# qu'Apple refuse (-29004).
+# qu'Apple refuse (-29004)
+# + On-Device Anisette coupé et serveur jkcoxson, posés au premier lancement (-45063).
 # À placer dans .github/workflows/ d'un dépôt public (runners macOS gratuits).
 #
 # Les deux commits sont épinglés : une modification du PR après coup ne peut pas
 # entrer dans le build. Relire le diff du PR avant de changer SIDESIGN_SHA.
 # Le PR a été fermé sans être fusionné le 27/12/2026 ; son commit reste accessible.
 
-name: SideStore + SideSign PR 13 v2
+name: SideStore + SideSign PR 13 v3
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ permissions:
 env:
   SIDESTORE_SHA: a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0 # develop, 26/12/2026
   SIDESIGN_SHA: 8f2154754f7b8f3d86ece34a1afb14be4ca63c62 # PR 13, 27/12/2026
-  BUILD_VERSION: 0.7.0-pr.13.2+8f21547
+  BUILD_VERSION: 0.7.0-pr.13.3+8f21547
 
 jobs:
   build:
@@ -45,9 +46,30 @@ jobs:
       # Le PR 13 ne corrige que la connexion : l'identité anisette restait enregistrée
       # sous un autre profil de Mac. Ici, enregistrement et connexion utilisent le même
       # profil qu'iloader, et une identité refusée est remplacée (20 essais par connexion).
+      # Au premier lancement sans compte connecté, l'app oublie l'ancienne identité et passe
+      # sur le serveur jkcoxson : les réglages déjà enregistrés l'emporteraient sinon.
       - name: Use iloader's profile and replace refused identities
         run: |
           git apply --verbose --ignore-whitespace <<'PATCH'
+          diff --git a/AltStore/AppDelegate.swift b/AltStore/AppDelegate.swift
+          index eb41f3e..6a9b7ad 100644
+          --- a/AltStore/AppDelegate.swift
+          +++ b/AltStore/AppDelegate.swift
+          @@ -127,4 +127,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
+                   // Register default settings before doing anything else.
+                   UserDefaults.registerDefaults()
+          +        // First launch of this build with nobody signed in: stored settings would win over the new
+          +        // defaults, and the Keychain still holds the identity Apple refused.
+          +        if Keychain.shared.appleIDXcodeToken == nil && !UserDefaults.standard.bool(forKey: "pr13AnisetteSetupDone") {
+          +            UserDefaults.standard.useOnDeviceAnisette = false
+          +            UserDefaults.standard.disableAnisetteRotation = true
+          +            UserDefaults.standard.menuAnisetteURL = AppConstants.Anisette.Servers.defaultServerURL
+          +            AnisetteConfigManager.shared.resetIdentity()
+          +            UserDefaults.standard.set(true, forKey: "pr13AnisetteSetupDone")
+          +            debugLog("[AppDelegate] First launch of this build: jkcoxson anisette server and a new identity.")
+          +        }
+                   BackgroundServiceManager.ensureBackgroundServicesStarted()
+                   syncMinimuxerBackendFromUserDefaults()
           diff --git a/AltStore/Core/Components/Keychain.swift b/AltStore/Core/Components/Keychain.swift
           index bb4133f..5e47265 100644
           --- a/AltStore/Core/Components/Keychain.swift
@@ -62,8 +84,23 @@ jobs:
                    } else {
                        debugLog("[Keychain] Preserved Anisette ADI data (adiPb).")
                    }
+          diff --git a/AltStore/Core/Extensions/UserDefaults+AltStore.swift b/AltStore/Core/Extensions/UserDefaults+AltStore.swift
+          index 9c7201e..f5737f3 100644
+          --- a/AltStore/Core/Extensions/UserDefaults+AltStore.swift
+          +++ b/AltStore/Core/Extensions/UserDefaults+AltStore.swift
+          @@ -551,8 +551,8 @@ public extension UserDefaults
+                       #keyPath(UserDefaults.menuAnisetteList): AppConstants.Anisette.Servers.defaultSource,
+                       #keyPath(UserDefaults.menuAnisetteURL): AppConstants.Anisette.Servers.defaultServerURL,
+                       #keyPath(UserDefaults.isAnisetteOfflineMode): false,
+          -            #keyPath(UserDefaults.disableAnisetteRotation): false,
+          -            #keyPath(UserDefaults.useOnDeviceAnisette): true,
+          +            #keyPath(UserDefaults.disableAnisetteRotation): true,
+          +            #keyPath(UserDefaults.useOnDeviceAnisette): false,
+                       #keyPath(UserDefaults.useLocalVPN): true,
+                       #keyPath(UserDefaults.acceptIPv6ConnectionConfig): false,
+                       #keyPath(UserDefaults.isAutoRetryRemotePairingPortEnabled): true,
           diff --git a/SideStore/AppConstants.swift b/SideStore/AppConstants.swift
-          index de03a9c..d9e4c7b 100644
+          index de03a9c..7a4b4d3 100644
           --- a/SideStore/AppConstants.swift
           +++ b/SideStore/AppConstants.swift
           @@ -64,13 +64,13 @@ public enum AppConstants {
@@ -83,6 +120,15 @@ jobs:
 
                    public enum URLs {
                        public static let grandSlamLookup = Constants.Anisette.URLs.grandSlamLookup
+          @@ -96,7 +96,7 @@ public enum AppConstants {
+
+                   public enum Servers {
+                       public static let defaultSource        = "https://servers.sidestore.io/servers.json"
+          -            public static let defaultServerURL     = "https://ani.sidestore.io"
+          +            public static let defaultServerURL     = "https://mac-ani.jkcoxson.com"
+                       public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
+                   }
+
           diff --git a/SideStore/Core/Anisette/AnisetteConfigManager.swift b/SideStore/Core/Anisette/AnisetteConfigManager.swift
           index 161f608..9530418 100644
           --- a/SideStore/Core/Anisette/AnisetteConfigManager.swift
@@ -220,7 +266,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: SideStore-pr13-v2
+          name: SideStore-pr13-v3
           path: SideStore.ipa
           if-no-files-found: error
           retention-days: 14

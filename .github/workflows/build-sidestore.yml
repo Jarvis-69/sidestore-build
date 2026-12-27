@@ -1,14 +1,13 @@
-# SideStore (develop) + correctif de connexion Apple du PR SideStore/SideSign#13 (-20970)
-# + profil d'iloader 2.4.8 partout et changement automatique des identités anisette
-# qu'Apple refuse (-29004)
-# + On-Device Anisette coupé et serveur jkcoxson, posés au premier lancement (-45063).
+# SideStore (develop) + correctif de connexion Apple du PR SideStore/SideSign#13.
 # À placer dans .github/workflows/ d'un dépôt public (runners macOS gratuits).
 #
 # Les deux commits sont épinglés : une modification du PR après coup ne peut pas
 # entrer dans le build. Relire le diff du PR avant de changer SIDESIGN_SHA.
-# Le PR a été fermé sans être fusionné le 27/12/2026 ; son commit reste accessible.
+#
+# Seul écart avec le PR : X-Xcode-Version. SideStore envoie "26.0 (26A242)" par
+# défaut, mais le build testé par l'auteur du PR et iloader envoient XCODE_HEADER.
 
-name: SideStore + SideSign PR 13 v3
+name: SideStore + SideSign PR 13
 
 on:
   workflow_dispatch:
@@ -17,9 +16,10 @@ permissions:
   contents: read
 
 env:
-  SIDESTORE_SHA: a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0 # develop, 26/12/2026
+  SIDESTORE_SHA: a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0 # develop, 26/12/2026, base du build testé
   SIDESIGN_SHA: 8f2154754f7b8f3d86ece34a1afb14be4ca63c62 # PR 13, 27/12/2026
-  BUILD_VERSION: 0.7.0-pr.13.3+8f21547
+  XCODE_HEADER: 27.0 (27A5218g)
+  BUILD_VERSION: 0.7.0-pr.13+8f21547
 
 jobs:
   build:
@@ -43,211 +43,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SIDESIGN_SHA"
           git log -1 --stat
 
-      # Le PR 13 ne corrige que la connexion : l'identité anisette restait enregistrée
-      # sous un autre profil de Mac. Ici, enregistrement et connexion utilisent le même
-      # profil qu'iloader, et une identité refusée est remplacée (20 essais par connexion).
-      # Au premier lancement sans compte connecté, l'app oublie l'ancienne identité et passe
-      # sur le serveur jkcoxson : les réglages déjà enregistrés l'emporteraient sinon.
-      - name: Use iloader's profile and replace refused identities
+      - name: Align X-Xcode-Version with the tested build
         run: |
-          git apply --verbose --ignore-whitespace <<'PATCH'
-          diff --git a/AltStore/AppDelegate.swift b/AltStore/AppDelegate.swift
-          index eb41f3e..6a9b7ad 100644
-          --- a/AltStore/AppDelegate.swift
-          +++ b/AltStore/AppDelegate.swift
-          @@ -127,4 +127,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
-                   // Register default settings before doing anything else.
-                   UserDefaults.registerDefaults()
-          +        // First launch of this build with nobody signed in: stored settings would win over the new
-          +        // defaults, and the Keychain still holds the identity Apple refused.
-          +        if Keychain.shared.appleIDXcodeToken == nil && !UserDefaults.standard.bool(forKey: "pr13AnisetteSetupDone") {
-          +            UserDefaults.standard.useOnDeviceAnisette = false
-          +            UserDefaults.standard.disableAnisetteRotation = true
-          +            UserDefaults.standard.menuAnisetteURL = AppConstants.Anisette.Servers.defaultServerURL
-          +            AnisetteConfigManager.shared.resetIdentity()
-          +            UserDefaults.standard.set(true, forKey: "pr13AnisetteSetupDone")
-          +            debugLog("[AppDelegate] First launch of this build: jkcoxson anisette server and a new identity.")
-          +        }
-                   BackgroundServiceManager.ensureBackgroundServicesStarted()
-                   syncMinimuxerBackendFromUserDefaults()
-          diff --git a/AltStore/Core/Components/Keychain.swift b/AltStore/Core/Components/Keychain.swift
-          index bb4133f..5e47265 100644
-          --- a/AltStore/Core/Components/Keychain.swift
-          +++ b/AltStore/Core/Components/Keychain.swift
-          @@ -160,7 +160,8 @@ public class Keychain
-
-                   if !keepAnisetteData {
-                       self.adiPb = nil
-          -            debugLog("[Keychain] Cleared Anisette ADI data (adiPb).")
-          +            self.identifier = nil
-          +            debugLog("[Keychain] Cleared Anisette ADI data (adiPb, identifier).")
-                   } else {
-                       debugLog("[Keychain] Preserved Anisette ADI data (adiPb).")
-                   }
-          diff --git a/AltStore/Core/Extensions/UserDefaults+AltStore.swift b/AltStore/Core/Extensions/UserDefaults+AltStore.swift
-          index 9c7201e..f5737f3 100644
-          --- a/AltStore/Core/Extensions/UserDefaults+AltStore.swift
-          +++ b/AltStore/Core/Extensions/UserDefaults+AltStore.swift
-          @@ -551,8 +551,8 @@ public extension UserDefaults
-                       #keyPath(UserDefaults.menuAnisetteList): AppConstants.Anisette.Servers.defaultSource,
-                       #keyPath(UserDefaults.menuAnisetteURL): AppConstants.Anisette.Servers.defaultServerURL,
-                       #keyPath(UserDefaults.isAnisetteOfflineMode): false,
-          -            #keyPath(UserDefaults.disableAnisetteRotation): false,
-          -            #keyPath(UserDefaults.useOnDeviceAnisette): true,
-          +            #keyPath(UserDefaults.disableAnisetteRotation): true,
-          +            #keyPath(UserDefaults.useOnDeviceAnisette): false,
-                       #keyPath(UserDefaults.useLocalVPN): true,
-                       #keyPath(UserDefaults.acceptIPv6ConnectionConfig): false,
-                       #keyPath(UserDefaults.isAutoRetryRemotePairingPortEnabled): true,
-          diff --git a/SideStore/AppConstants.swift b/SideStore/AppConstants.swift
-          index de03a9c..7a4b4d3 100644
-          --- a/SideStore/AppConstants.swift
-          +++ b/SideStore/AppConstants.swift
-          @@ -64,13 +64,13 @@ public enum AppConstants {
-               public enum Anisette {
-                   public static let hiddenBaseDirectoryName     = ".anisette"
-                   public static let appSupportSubdirectory      = "SideStore"
-          -        public static let defaultDeviceSerialNumber   = "0"
-          +        public static let defaultDeviceSerialNumber   = "C02000000000"
-                   public static let defaultODAMetadataURL       = URL(string: "https://zzz.haus/oda.json")!
-                   public static var defaultODAMetadataURLString: String { defaultODAMetadataURL.absoluteString }
-
-                   // Proxied from upstream SideSign
-          -        public static let defaultClientInfo           = Constants.Anisette.defaultClientInfo
-          -        public static let defaultUserAgent            = Constants.Anisette.defaultUserAgent
-          +        public static let defaultClientInfo           = "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-          +        public static let defaultUserAgent            = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"
-
-                   public enum URLs {
-                       public static let grandSlamLookup = Constants.Anisette.URLs.grandSlamLookup
-          @@ -96,7 +96,7 @@ public enum AppConstants {
-
-                   public enum Servers {
-                       public static let defaultSource        = "https://servers.sidestore.io/servers.json"
-          -            public static let defaultServerURL     = "https://ani.sidestore.io"
-          +            public static let defaultServerURL     = "https://mac-ani.jkcoxson.com"
-                       public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
-                   }
-
-          diff --git a/SideStore/Core/Anisette/AnisetteConfigManager.swift b/SideStore/Core/Anisette/AnisetteConfigManager.swift
-          index 161f608..9530418 100644
-          --- a/SideStore/Core/Anisette/AnisetteConfigManager.swift
-          +++ b/SideStore/Core/Anisette/AnisetteConfigManager.swift
-          @@ -8,2 +8,3 @@
-           import Foundation
-          +import CryptoKit
-           import AnisetteKit
-          @@ -157,3 +158,6 @@ public actor AnisetteConfigManager {
-                   let config = loadConfig()
-          +        let localUserID = Self.localUserID(for: resolveDeviceIdentifier())
-                   return AnisetteRequestHeaders().with {
-          +            $0.localUserID = localUserID
-          +            $0.serialNumber = AppConstants.Anisette.defaultDeviceSerialNumber
-                       $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
-          @@ -170,3 +174,16 @@ public actor AnisetteConfigManager {
-               public func resolvedXcodeVersion() async -> String {
-          -        return loadConfig().customXcodeVersion ?? "26.0 (26A242)"
-          +        return loadConfig().customXcodeVersion ?? "27.0 (27A5218g)"
-          +    }
-          +
-          +    // AnisetteKit's default local user ID is one constant shared by every install.
-          +    private static func localUserID(for identifier: UUID) -> String {
-          +        let bytes = withUnsafeBytes(of: identifier.uuid) { Data($0) }
-          +        return CryptoKit.SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-          +    }
-          +
-          +    // Apple keeps refusing an identity it has refused once, so drop all of it, overrides included.
-          +    public nonisolated func resetIdentity() {
-          +        resetToDefaults()
-          +        anisetteIdentifier = nil
-          +        anisetteAdiBlob = nil
-               }
-          diff --git a/SideStore/Core/Operations/StandaloneOperations/SignInOperation.swift b/SideStore/Core/Operations/StandaloneOperations/SignInOperation.swift
-          index 1ff9135..7140997 100644
-          --- a/SideStore/Core/Operations/StandaloneOperations/SignInOperation.swift
-          +++ b/SideStore/Core/Operations/StandaloneOperations/SignInOperation.swift
-          @@ -145,2 +145,29 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
-               private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
-          +        // -29004 means Apple refuses this anisette identity for good, before it checks the password.
-          +        let maxAttempts = 20
-          +        for attempt in 1..<maxAttempts {
-          +            do {
-          +                return try await self.attemptSignIn(appleID: appleID, password: password)
-          +            } catch let error where error.localizedDescription.contains("-29004") {
-          +                if self.isCancelled { throw OperationError.cancelled }
-          +                self.debugLog("[SignInOperation] Apple refused anisette identity \(attempt)/\(maxAttempts) (-29004). Trying a new one...")
-          +                AnisetteConfigManager.shared.resetIdentity()
-          +                try await self.provisionNewIdentity()
-          +            }
-          +        }
-          +        return try await self.attemptSignIn(appleID: appleID, password: password)
-          +    }
-          +
-          +    // Retries the anisette server alone, so that one timeout doesn't end the whole sign-in.
-          +    // The identity it makes is stored, and attemptSignIn() uses it.
-          +    private func provisionNewIdentity() async throws {
-          +        for _ in 1..<3 {
-          +            try await Task.sleep(nanoseconds: 1_000_000_000)
-          +            if (try? await self.getAnisetteData()) != nil { return }
-          +        }
-          +        try await Task.sleep(nanoseconds: 1_000_000_000)
-          +        _ = try await self.getAnisetteData()
-          +    }
-          +
-          +    private func attemptSignIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
-                   self.appleIDEmailAddress = appleID
-          PATCH
-          git -C Dependencies/SideSign apply --verbose --ignore-whitespace <<'PATCH'
-          diff --git a/Sources/DeveloperPortal/Authentication.swift b/Sources/DeveloperPortal/Authentication.swift
-          index c161e12..0103127 100644
-          --- a/Sources/DeveloperPortal/Authentication.swift
-          +++ b/Sources/DeveloperPortal/Authentication.swift
-          @@ -27,24 +27,18 @@ public extension DeveloperPortal {
-                   debugLog("[SideSign] Starting authenticate...")
-                   verboseLog("[SideSign] Authenticating Apple ID: \(sanitizedAppleID)")
-
-          -        let serialNumber = resolvedSerialNumber(from: anisetteData)
-          +        // Exactly what iloader 2.4.8 sends: extra fields can end in -29004.
-                   let clientDictionary: [String: any Sendable] = [
-          -            "bootstrap": true,
-          -            "icscrec": true,
-          -            "pbe": false,
-          -            "prkgen": true,
-          +            "bootstrap": "true",
-          +            "icscrec": "true",
-          +            "pbe": "false",
-          +            "prkgen": "true",
-                       "svct": customHeaders.grandSlam.service,
-                       "capp": customHeaders.grandSlam.clientAppName,
-          -            "loc": anisetteData.locale,
-          -            "X-Apple-Locale": anisetteData.locale,
-          +            "loc": "en_US",
-                       "X-Apple-I-MD": anisetteData.oneTimePassword,
-                       "X-Apple-I-MD-M": anisetteData.machineID,
-          -            "X-Mme-Device-Id": anisetteData.deviceID,
-          -            "X-Apple-I-MD-LU": anisetteData.localUserID,
-          -            "X-Apple-I-MD-RINFO": anisetteData.routingInfo,
-          -            "X-Apple-I-SRL-NO": serialNumber,
-          -            "X-Apple-I-Client-Time": anisetteData.clientTime,
-          -            "X-Apple-I-TimeZone": anisetteData.timeZone
-          +            "X-Mme-Device-Id": anisetteData.deviceID
-                   ]
-
-                   guard let srpClient = SRPClient(),
-          @@ -331,8 +325,8 @@ public extension DeveloperPortal {
-                   var headers: [String: String] = [
-                       "Content-Type": "text/x-xml-plist",
-                       "X-MMe-Client-Info": resolvedClientInfo(from: anisetteData),
-          -            "Accept": "*/*",
-          -            "User-Agent": h.grandSlam.userAgent,
-          +            "Accept": "text/x-xml-plist",
-          +            "User-Agent": anisetteData.userAgent,
-                       "X-Apple-Client-App-Name": h.grandSlam.clientAppName,
-                       "X-Apple-I-Client-Bundle-Id": h.grandSlam.clientBundleID,
-                       "X-Apple-App-Info": h.grandSlam.authApp,
-          PATCH
-          git diff --stat --ignore-submodules
-          git -C Dependencies/SideSign diff --stat
+          for f in SideStore/Core/Anisette/AnisetteConfigManager.swift \
+                   SideStore/Views/Settings/Advanced/Anisette/AnisetteDataView.swift; do
+            sed -i '' "s/26\.0 (26A242)/$XCODE_HEADER/" "$f"
+            grep -nF "$XCODE_HEADER" "$f"
+          done
+          git diff
 
       - name: Install build tools
         run: brew install ldid xcbeautify
@@ -266,7 +69,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: SideStore-pr13-v3
+          name: SideStore-pr13
           path: SideStore.ipa
           if-no-files-found: error
           retention-days: 14

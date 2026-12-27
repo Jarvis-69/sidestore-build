@@ -1,0 +1,83 @@
+# SideStore (develop) + correctif de connexion Apple du PR SideStore/SideSign#13.
+# À placer dans .github/workflows/ d'un dépôt public (runners macOS gratuits).
+#
+# Les deux commits sont épinglés : une modification du PR après coup ne peut pas
+# entrer dans le build. Relire le diff du PR avant de changer SIDESIGN_SHA.
+#
+# Seul écart avec le PR : X-Xcode-Version. SideStore envoie "26.0 (26A242)" par
+# défaut, mais le build testé par l'auteur du PR et iloader envoient XCODE_HEADER.
+
+name: SideStore + SideSign PR 13
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SIDESTORE_SHA: a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0 # develop, 26/12/2026, base du build testé
+  SIDESIGN_SHA: 8f2154754f7b8f3d86ece34a1afb14be4ca63c62 # PR 13, 27/12/2026
+  XCODE_HEADER: 27.0 (27A5218g)
+  BUILD_VERSION: 0.7.0-pr.13+8f21547
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout SideStore
+        uses: actions/checkout@v7
+        with:
+          repository: SideStore/SideStore
+          ref: ${{ env.SIDESTORE_SHA }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Apply SideSign PR 13
+        working-directory: Dependencies/SideSign
+        run: |
+          git fetch --no-tags --depth=2 https://github.com/SideStore/SideSign.git "$SIDESIGN_SHA"
+          git checkout --detach "$SIDESIGN_SHA"
+          test "$(git rev-parse HEAD)" = "$SIDESIGN_SHA"
+          git log -1 --stat
+
+      - name: Align X-Xcode-Version with the tested build
+        run: |
+          for f in SideStore/Core/Anisette/AnisetteConfigManager.swift \
+                   SideStore/Views/Settings/Advanced/Anisette/AnisetteDataView.swift; do
+            sed -i '' "s/26\.0 (26A242)/$XCODE_HEADER/" "$f"
+            grep -nF "$XCODE_HEADER" "$f"
+          done
+          git diff
+
+      - name: Install build tools
+        run: brew install ldid xcbeautify
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: "27.2"
+
+      - name: Build IPA
+        run: |
+          python3 scripts/ci/workflow.py set-marketing-version "$BUILD_VERSION"
+          python3 scripts/ci/workflow.py build
+          shasum -a 256 SideStore.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: SideStore-pr13
+          path: SideStore.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: build/logs
+          if-no-files-found: ignore
